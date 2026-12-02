@@ -33,7 +33,7 @@ xcode-select --install
 ## 编译与运行
 
 ```bash
-git clone git@github.com:heresun/GameSwitch.git
+git clone https://github.com/heresun/GameSwitch.git
 cd GameSwitch
 ./build.sh
 open build/GameSwitch.app
