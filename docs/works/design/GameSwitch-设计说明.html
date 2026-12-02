@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameSwitch 设计说明</title>
+<style>
+  :root { --bg:#f7f8fa; --card:#fff; --text:#1f2430; --muted:#667085; --line:#e4e7ec; --accent:#3b6cf6; --code:#f1f3f7; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14161b; --card:#1c1f26; --text:#e6e8ec; --muted:#98a2b3; --line:#2c313a; --accent:#7c9dff; --code:#252932; }
+  }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.75 -apple-system,"PingFang SC",sans-serif; }
+  main { max-width:820px; margin:0 auto; padding:40px 20px 80px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  h2 { font-size:18px; margin:36px 0 12px; padding-left:10px; border-left:4px solid var(--accent); }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { background:var(--code); font-weight:600; }
+  tr:last-child td { border-bottom:none; }
+  code { background:var(--code); padding:1px 5px; border-radius:4px; font:13px/1.5 "SF Mono",Menlo,monospace; }
+  pre { position:relative; background:var(--code); border:1px solid var(--line); border-radius:8px; padding:14px 72px 14px 14px; overflow-x:auto; }
+  pre code { background:none; padding:0; }
+  .copy-btn { position:absolute; top:8px; right:8px; border:1px solid var(--line); background:var(--card); color:var(--text); border-radius:6px; padding:3px 10px; font-size:12px; cursor:pointer; }
+  li { margin:4px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>GameSwitch 设计说明</h1>
+<p class="sub">原生 macOS 菜单栏 App：一键进入"打游戏状态"，结束后原样恢复。2026-12-01</p>
+
+<h2>目的</h2>
+<p>打全屏游戏时不被触发角、通知、输入法切换打断，并让其他软件把 CPU 和内存让给游戏。进入和退出各只需一次操作，不用每次手动折腾系统设置。</p>
+
+<h2>功能</h2>
+<table>
+  <tr><th>功能</th><th>进入时</th><th>退出时</th><th>实现</th></tr>
+  <tr><td>触发角</td><td>备份后四个角全部清空</td><td>按备份还原</td><td>改写 <code>com.apple.dock</code> 偏好并重启程序坞</td></tr>
+  <tr><td>输入法</td><td>切到英文布局并锁住，被切走立刻切回</td><td>解锁并切回原输入源</td><td>Carbon TIS 接口，监听输入源变更通知</td></tr>
+  <tr><td>通知</td><td>打开勿扰</td><td>关闭勿扰</td><td>调用快捷指令「游戏勿扰开」「游戏勿扰关」</td></tr>
+  <tr><td>其他软件</td><td>让路名单内的软件挂起，或退出</td><td>恢复运行，或重新打开</td><td>对进程及全部子进程发 <code>SIGSTOP</code> / <code>SIGCONT</code></td></tr>
+</table>
+<p>设置页：屏蔽项开关、让路软件（扫描本机全部 App，逐个勾选并选择挂起或退出）、游戏名单都在设置窗口里，菜单只保留开关、设置和退出。</p>
+<p>触发方式：菜单栏点击、全局快捷键 ⌃⌥⌘G、游戏名单内的 App 启动时自动进入并在其退出时自动恢复。</p>
+
+<h2>做法取舍</h2>
+<ul>
+  <li><b>选用：</b>Swift + AppKit 菜单栏 App，SwiftPM 构建，本地 ad-hoc 签名。本机只有 Command Line Tools 即可编译，和同目录的 StandUpBuddy 结构一致。</li>
+  <li><b>未选：</b>脚本 + 快捷指令。能用，但没有状态显示，也做不到输入法锁定和游戏启动自动切换。</li>
+  <li><b>未选：</b>直接改写专注模式的私有配置文件来开关勿扰。不需要用户建快捷指令，但格式随系统版本变化，容易失效。</li>
+</ul>
+
+<h2>安全与恢复</h2>
+<ul>
+  <li>每个模块在动手前先把原值存进 <code>UserDefaults</code>，被挂起的进程号也是先落盘再发信号。</li>
+  <li>App 启动时如果发现上次处于游戏模式（崩溃或被强杀），先全部还原。正常退出 App 时同样还原。</li>
+  <li>退出时无条件按各模块自己的备份还原，所以游戏模式中改设置也不会导致还原不完整；改动在下次进入时生效。</li>
+</ul>
+
+<h2>已知限制</h2>
+<ul>
+  <li>勿扰挡不住系统级弹窗（权限确认、电量过低等）。</li>
+  <li>不能强制开启系统自带的游戏模式，那需要完整 Xcode 里的 <code>gamepolicyctl</code>。</li>
+  <li>挂起只覆盖主进程的子孙进程。由系统代为拉起的辅助进程（如 Safari 的网页进程）不在其中。</li>
+  <li>清空和还原触发角各会重启一次程序坞，约一秒。</li>
+</ul>
+
+<h2>构建</h2>
+<pre><code>cd ~/AIProjects/GameSwitch
+./build.sh
+open build/GameSwitch.app</code></pre>
+<p>自检（不重启程序坞、不碰通知，只验证各模块改了能还原）：</p>
+<pre><code>./build/GameSwitch.app/Contents/MacOS/GameSwitch --selftest</code></pre>
+</main>
+<script>
+document.querySelectorAll('pre').forEach(function (pre) {
+  var btn = document.createElement('button');
+  btn.className = 'copy-btn';
+  btn.textContent = '复制';
+  btn.addEventListener('click', function () {
+    var text = pre.querySelector('code').innerText;
+    var done = function () { btn.textContent = '已复制'; setTimeout(function () { btn.textContent = '复制'; }, 1500); };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done);
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
+      done();
+    }
+  });
+  pre.appendChild(btn);
+});
+</script>
+</body>
+</html>
