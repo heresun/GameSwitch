@@ -101,7 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshIcon()
     }
 
+    /// 每次进入或退出游戏模式后调用：菜单栏图标和设置页的状态一起刷新
     private func refreshIcon() {
+        settings.refreshStatus()
         // 平时线框手柄，游戏模式中实心手柄
         let name = GameMode.isActive ? "gamecontroller.fill" : "gamecontroller"
         statusItem.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "游戏模式")

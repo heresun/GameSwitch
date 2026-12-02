@@ -605,6 +605,13 @@ final class SettingsWindow {
         return window
     }()
 
+    /// 设置页开着的时候游戏模式也可能被快捷键、菜单或游戏启停切换，状态要跟着变
+    func refreshStatus() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            model.active = GameMode.isActive
+        }
+    }
+
     func show(tab: Int? = nil) {
         if let tab {
             model.tab = tab
