@@ -12,6 +12,15 @@ if CommandLine.arguments.contains("--install-shortcuts") {
 }
 
 let app = NSApplication.shared
+
+// 调试入口：--snapshot <标签页序号> <输出.png> [hover]
+if let index = CommandLine.arguments.firstIndex(of: "--snapshot") {
+    let arguments = Array(CommandLine.arguments.dropFirst(index + 1))
+    MainActor.assumeIsolated {
+        SettingsWindow.snapshot(tab: Int(arguments[0]) ?? 0, to: arguments[1], hover: arguments.contains("hover"))
+    }
+    exit(0)
+}
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

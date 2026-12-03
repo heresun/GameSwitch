@@ -37,6 +37,7 @@ final class SettingsModel: ObservableObject {
     @Published var powerAuthorized = false
     @Published var powerBusy = false
     @Published var powerError: String?
+    let log = LogModel()
 
     /// 重新扫描本机软件，并检查勿扰快捷指令是否已创建
     func reload() {
@@ -161,7 +162,8 @@ private let sections = [
     Section(title: "屏蔽项", symbol: "shield.lefthalf.filled", intro: "进入游戏模式时要屏蔽哪些打扰。"),
     Section(title: "让路软件", symbol: "pause.circle.fill", intro: "勾选的软件在进入游戏模式时让路，退出后恢复。"),
     Section(title: "游戏名单", symbol: "gamecontroller.fill", intro: "勾选的软件一启动就自动进入游戏模式，退出后自动恢复；它们不会被让路。"),
-    Section(title: "性能与记录", symbol: "bolt.fill", intro: "游戏期间给足电源，并把运行状态记下来，方便排查卡退。"),
+    Section(title: "性能", symbol: "bolt.fill", intro: "进入游戏模式时，让系统把资源优先给游戏。"),
+    Section(title: "日志", symbol: "chart.xyaxis.line", intro: "游戏期间的运行状态。卡退后来这里看崩溃前发生了什么。"),
 ]
 
 struct SettingsView: View {
@@ -268,8 +270,10 @@ struct SettingsView: View {
                     SuspendTab(model: model)
                 } else if model.tab == 2 {
                     GamesTab(model: model)
-                } else {
+                } else if model.tab == 3 {
                     PerformanceTab(model: model)
+                } else {
+                    LogTab(log: model.log)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -298,7 +302,7 @@ private struct SidebarBackground: NSViewRepresentable {
 }
 
 /// 圆角卡片容器
-private struct Card<Content: View>: View {
+struct Card<Content: View>: View {
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) {
@@ -315,7 +319,7 @@ private struct Card<Content: View>: View {
     }
 }
 
-private struct FeatureRow: View {
+struct FeatureRow: View {
     let symbol: String
     let color: Color
     let title: String
@@ -523,7 +527,6 @@ private struct GamesTab: View {
 private struct PerformanceTab: View {
     @ObservedObject var model: SettingsModel
     @AppStorage(Config.highPower) private var highPower = false
-    @AppStorage(Config.recordStats) private var recordStats = true
     @AppStorage(Config.forceGameMode) private var forceGameMode = true
 
     var body: some View {
@@ -534,9 +537,6 @@ private struct PerformanceTab: View {
                 Divider().padding(.leading, 58)
                 FeatureRow(symbol: "bolt.fill", color: .red, title: "高性能电源模式",
                            detail: "风扇更积极，长时间高负载不易降频；退出时还原", isOn: $highPower)
-                Divider().padding(.leading, 58)
-                FeatureRow(symbol: "waveform.path.ecg", color: .teal, title: "状态记录",
-                           detail: "每 5 秒记一次内存、发热、CPU 和游戏占用", isOn: $recordStats)
             }
             if forceGameMode, !model.gameModeSupported {
                 Label("强制系统游戏模式不可用：这台 Mac 没有安装完整的 Xcode，开关开着也不会有效果。", systemImage: "info.circle.fill")
@@ -547,15 +547,6 @@ private struct PerformanceTab: View {
             if highPower {
                 powerHint
                     .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-            HStack {
-                Button("打开记录文件夹") {
-                    try? FileManager.default.createDirectory(at: StatsRecorder.directory, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(StatsRecorder.directory)
-                }
-                Text("游戏卡退后，看最新那个文件的最后几行。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
             Text("修改在下次进入游戏模式时生效。")
                 .font(.callout)
@@ -748,6 +739,33 @@ final class SettingsWindow {
         withAnimation(.easeInOut(duration: 0.2)) {
             model.active = GameMode.isActive
         }
+    }
+
+    /// 调试用：把某个标签页渲染成图片，不用开窗口就能检查排版
+    @MainActor
+    static func snapshot(tab: Int, to path: String, hover: Bool) {
+        let model = SettingsModel()
+        model.tab = tab
+        model.log.reload()
+        // 放进一个不显示的窗口里再截图，系统控件和滚动区域才能正常画出来
+        // tab 传 -1 时单独渲染拉长的日志页，用来检查滚动区域下方的图表
+        let view = tab == -1
+            ? AnyView(LogTab(log: model.log).padding(28).frame(width: 590, height: 1000).background(Color(nsColor: .windowBackgroundColor)))
+            : AnyView(SettingsView(model: model))
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 560), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        if hover {
+            model.log.hover = model.log.points.dropFirst(model.log.points.count / 3).first
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        }
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+            return
+        }
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     func show(tab: Int? = nil) {

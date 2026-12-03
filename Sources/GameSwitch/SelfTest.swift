@@ -84,6 +84,25 @@ enum SelfTest {
         let text = created.first.flatMap { try? String(contentsOf: StatsRecorder.directory.appendingPathComponent($0), encoding: .utf8) } ?? ""
         check("记录文件已写入 \(created)", text.contains("开始记录") && text.contains("CPU=") && text.contains("记录结束"))
 
+        // 日志解析：采样行能读出各项数值，说明行和结束行被跳过
+        let logText = """
+        2026-12-02 22:52:44  开始记录，每 5 秒一行。
+        2026-12-02 22:52:44  内存压力=正常  可用内存=42%  交换区=0M  发热=正常
+        2026-12-02 22:52:49  内存压力=警告  可用内存=30%  交换区=10M  发热=过热  CPU=41%  游戏内存=2048M(3个进程)
+        2026-12-02 22:52:54  内存压力=危急  可用内存=8%  交换区=10M  发热=过热  CPU=90%  ⚠️ 游戏进程已全部消失
+        2026-12-02 22:52:55  记录结束
+        """
+        let parsed3 = StatsLog.parse(logText)
+        check("日志解析", parsed3.count == 3 && parsed3[0].cpu == nil && parsed3[1].pressure == 1 && parsed3[1].thermal == 2
+            && parsed3[1].cpu == 41 && parsed3[1].gameMB == 2048 && parsed3[2].free == 8 && parsed3[2].gameGone && !parsed3[1].gameGone)
+        check("状态分段", StatsLog.spans(parsed3, row: "发热") { $0.thermal }.map(\.level) == [0, 2])
+        let many = (0..<1000).map { i in
+            StatSample(time: Date(timeIntervalSince1970: Double(i * 5)), pressure: i == 500 ? 2 : 0, free: i == 500 ? 3 : 50,
+                       thermal: 0, cpu: 10, gameMB: nil, gameGone: false)
+        }
+        let merged = StatsLog.downsample(many)
+        check("合并采样保留尖峰", merged.count <= 240 && merged.map(\.free).min() == 3 && merged.map(\.pressure).max() == 2)
+
         // 电源模式：两种机型的 pmset 输出都要能解析，电池和电源适配器的值分开
         let sample = "Battery Power:\n powermode            1\n sleep                1\nAC Power:\n powermode            0\n"
         let parsed = Power.parse(sample)
