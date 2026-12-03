@@ -52,7 +52,7 @@ enum AppSuspender {
         d.removeObject(forKey: quitKey)
     }
 
-    private static func withDescendants(_ roots: [pid_t]) -> [pid_t] {
+    static func withDescendants(_ roots: [pid_t]) -> [pid_t] {
         var children: [pid_t: [pid_t]] = [:]
         for pid in allPids() {
             var info = proc_bsdinfo()
@@ -71,7 +71,7 @@ enum AppSuspender {
         return result
     }
 
-    private static func allPids() -> [pid_t] {
+    static func allPids() -> [pid_t] {
         let count = Int(proc_listallpids(nil, 0))
         var pids = [pid_t](repeating: 0, count: count + 64)
         let got = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))

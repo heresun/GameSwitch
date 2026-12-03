@@ -56,6 +56,56 @@ enum SelfTest {
         kill(root, SIGKILL)
         Shell.run("/usr/bin/pkill", ["-P", "\(root)"])
 
+        // 按进程名识别：起一个启动参数里带标记的进程，看能不能按关键词找到
+        let marker = "gameswitch-selftest-marker"
+        let fake = Process()
+        fake.executableURL = URL(fileURLWithPath: "/bin/sh")
+        fake.arguments = ["-c", "sleep 30; : \(marker)"]
+        try? fake.run()
+        Thread.sleep(forTimeInterval: 0.3)
+        check("按关键词找到了进程", GameDetector.keywordPids([marker.uppercased()]) == [fake.processIdentifier])
+        check("不存在的关键词找不到进程", GameDetector.keywordPids(["gameswitch-no-such-process"]).isEmpty)
+        Shell.run("/usr/bin/pkill", ["-P", "\(fake.processIdentifier)"])
+        kill(fake.processIdentifier, SIGKILL)
+
+        // 状态记录：采两次样，第二次才有 CPU 占用
+        _ = StatsRecorder.sampleLine()
+        Thread.sleep(forTimeInterval: 0.5)
+        let line = StatsRecorder.sampleLine()
+        check("状态采样：\(line)", line.contains("内存压力=") && line.contains("CPU="))
+
+        // 状态记录落盘：真的开一段记录，看文件里有没有采样行
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: StatsRecorder.directory.path)) ?? [])
+        StatsRecorder.start()
+        Thread.sleep(forTimeInterval: 6)
+        StatsRecorder.stop()
+        Thread.sleep(forTimeInterval: 0.5)
+        let created = Set((try? FileManager.default.contentsOfDirectory(atPath: StatsRecorder.directory.path)) ?? []).subtracting(before)
+        let text = created.first.flatMap { try? String(contentsOf: StatsRecorder.directory.appendingPathComponent($0), encoding: .utf8) } ?? ""
+        check("记录文件已写入 \(created)", text.contains("开始记录") && text.contains("CPU=") && text.contains("记录结束"))
+
+        // 电源模式：两种机型的 pmset 输出都要能解析，电池和电源适配器的值分开
+        let sample = "Battery Power:\n powermode            1\n sleep                1\nAC Power:\n powermode            0\n"
+        let parsed = Power.parse(sample)
+        check("电源设置解析", parsed["-b"]?["powermode"] == 1 && parsed["-c"]?["powermode"] == 0)
+        check("识别高性能设置项", Power.highPowerSetting(in: parsed)?.key == "powermode"
+            && Power.highPowerSetting(in: Power.parse("AC Power:\n highpowermode 0\n"))?.key == "highpowermode"
+            && Power.highPowerSetting(in: Power.parse("AC Power:\n lowpowermode 0\n")) == nil)
+        // 系统游戏模式：强制开启后还原成原来的策略
+        check("游戏模式状态解析", SystemGameMode.parse("Game mode is forced always on.") == "on"
+            && SystemGameMode.parse("Game mode is forced always off.") == "off"
+            && SystemGameMode.parse("policy is currently automatic.") == "auto")
+        if let policy = SystemGameMode.policy() {
+            SystemGameMode.apply()
+            check("系统游戏模式已强制开启", SystemGameMode.policy() == "on")
+            SystemGameMode.restore()
+            check("系统游戏模式已还原为 \(policy)", SystemGameMode.policy() == policy)
+        } else {
+            print("本机没有 gamepolicyctl，跳过系统游戏模式实测")
+        }
+
+        print("本机支持高性能模式：\(Power.isSupported)，已授权：\(Power.isAuthorized)")
+
         print("缺少的勿扰快捷指令：\(Focus.missingShortcuts())")
         return failed == 0 ? 0 : 1
     }

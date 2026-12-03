@@ -23,6 +23,20 @@ final class SettingsModel: ObservableObject {
     @Published var games = Config.gameApps {
         didSet { Config.gameApps = games }
     }
+    /// 进程名关键词，多个用逗号隔开
+    @Published var keywords = Config.gameProcessKeywords.joined(separator: ", ") {
+        didSet {
+            Config.gameProcessKeywords = keywords
+                .components(separatedBy: CharacterSet(charactersIn: ",，\n"))
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+    }
+    @Published var powerSupported = true
+    @Published var gameModeSupported = true
+    @Published var powerAuthorized = false
+    @Published var powerBusy = false
+    @Published var powerError: String?
 
     /// 重新扫描本机软件，并检查勿扰快捷指令是否已创建
     func reload() {
@@ -37,9 +51,30 @@ final class SettingsModel: ObservableObject {
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
             }
             let missing = Focus.missingShortcuts()
+            let supported = Power.isSupported
+            let authorized = Power.isAuthorized
+            let gameMode = SystemGameMode.isSupported
             DispatchQueue.main.async {
+                self.gameModeSupported = gameMode
                 self.apps = apps
                 self.missingShortcuts = missing
+                self.powerSupported = supported
+                self.powerAuthorized = authorized
+            }
+        }
+    }
+
+    /// 授权或撤销切换电源模式的权限，会弹系统的管理员密码框
+    func setPowerAuthorized(_ on: Bool) {
+        powerBusy = true
+        powerError = nil
+        DispatchQueue.global().async {
+            let error = on ? Power.authorize() : Power.revoke()
+            let authorized = Power.isAuthorized
+            DispatchQueue.main.async {
+                self.powerBusy = false
+                self.powerError = error
+                self.powerAuthorized = authorized
             }
         }
     }
@@ -126,6 +161,7 @@ private let sections = [
     Section(title: "屏蔽项", symbol: "shield.lefthalf.filled", intro: "进入游戏模式时要屏蔽哪些打扰。"),
     Section(title: "让路软件", symbol: "pause.circle.fill", intro: "勾选的软件在进入游戏模式时让路，退出后恢复。"),
     Section(title: "游戏名单", symbol: "gamecontroller.fill", intro: "勾选的软件一启动就自动进入游戏模式，退出后自动恢复；它们不会被让路。"),
+    Section(title: "性能与记录", symbol: "bolt.fill", intro: "游戏期间给足电源，并把运行状态记下来，方便排查卡退。"),
 ]
 
 struct SettingsView: View {
@@ -200,7 +236,7 @@ struct SettingsView: View {
         .padding(.vertical, 8)
         .background {
             if selected {
-                // 选中底色在三个条目之间滑动，而不是闪现
+                // 选中底色在各个条目之间滑动，而不是闪现
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(accent.opacity(0.16))
                     .matchedGeometryEffect(id: "selection", in: namespace.wrappedValue)
@@ -230,8 +266,10 @@ struct SettingsView: View {
                     BlockingTab(model: model)
                 } else if model.tab == 1 {
                     SuspendTab(model: model)
-                } else {
+                } else if model.tab == 2 {
                     GamesTab(model: model)
+                } else {
+                    PerformanceTab(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -451,12 +489,24 @@ private struct GamesTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        AppListPane(keyword: $model.gameKeyword, count: model.games.count,
-                    apps: filter(model.apps, model.gameKeyword), isChecked: checked) { _ in
-            EmptyView()
-        } extra: {
-            Button("添加其他位置的游戏…") {
-                model.addGameFromDisk()
+        VStack(alignment: .leading, spacing: 12) {
+            AppListPane(keyword: $model.gameKeyword, count: model.games.count,
+                        apps: filter(model.apps, model.gameKeyword), isChecked: checked) { _ in
+                EmptyView()
+            } extra: {
+                Button("添加其他位置的游戏…") {
+                    model.addGameFromDisk()
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("按进程名识别")
+                    .fontWeight(.medium)
+                TextField("例：b1-Win64-Shipping", text: $model.keywords)
+                    .textFieldStyle(.roundedBorder)
+                Text("用 Wine、CrossOver 跑的 Windows 游戏不会出现在上面的列表里。填上游戏 exe 的名字（多个用逗号隔开），进程出现时自动进入游戏模式。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -467,6 +517,94 @@ private struct GamesTab: View {
         } set: { on in
             model.games[app.id] = on ? app.name : nil
         }
+    }
+}
+
+private struct PerformanceTab: View {
+    @ObservedObject var model: SettingsModel
+    @AppStorage(Config.highPower) private var highPower = false
+    @AppStorage(Config.recordStats) private var recordStats = true
+    @AppStorage(Config.forceGameMode) private var forceGameMode = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Card {
+                FeatureRow(symbol: "gamecontroller.fill", color: .indigo, title: "强制系统游戏模式",
+                           detail: "不全屏、Wine 跑的游戏也能拿到最高优先级；退出时还原", isOn: $forceGameMode)
+                Divider().padding(.leading, 58)
+                FeatureRow(symbol: "bolt.fill", color: .red, title: "高性能电源模式",
+                           detail: "风扇更积极，长时间高负载不易降频；退出时还原", isOn: $highPower)
+                Divider().padding(.leading, 58)
+                FeatureRow(symbol: "waveform.path.ecg", color: .teal, title: "状态记录",
+                           detail: "每 5 秒记一次内存、发热、CPU 和游戏占用", isOn: $recordStats)
+            }
+            if forceGameMode, !model.gameModeSupported {
+                Label("强制系统游戏模式不可用：这台 Mac 没有安装完整的 Xcode，开关开着也不会有效果。", systemImage: "info.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if highPower {
+                powerHint
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            HStack {
+                Button("打开记录文件夹") {
+                    try? FileManager.default.createDirectory(at: StatsRecorder.directory, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(StatsRecorder.directory)
+                }
+                Text("游戏卡退后，看最新那个文件的最后几行。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Text("修改在下次进入游戏模式时生效。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: highPower)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: model.powerAuthorized)
+    }
+
+    private var powerHint: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !model.powerSupported {
+                Label("这台 Mac 不支持高性能模式", systemImage: "info.circle.fill")
+                    .foregroundStyle(.secondary)
+                Text("只有部分机型有这个模式（「系统设置 → 电池」或「能耗」里能看到「高性能」选项的才有）。开关开着也不会有任何效果。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if model.powerAuthorized {
+                Label("已授权，进入游戏模式时会切到高性能", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(accent)
+                Button("撤销授权") {
+                    model.setPowerAuthorized(false)
+                }
+                .disabled(model.powerBusy)
+            } else {
+                Label("高性能模式还不能生效：需要授权一次", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .fontWeight(.medium)
+                Text("切换电源模式需要管理员权限。授权会在 /etc/sudoers.d/gameswitch 写一条规则，只允许免密切换电源模式这一件事，可随时撤销。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(model.powerBusy ? "等待输入密码…" : "授权") {
+                    model.setPowerAuthorized(true)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.powerBusy)
+            }
+            if let error = model.powerError {
+                Text(error)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.primary.opacity(0.10)))
     }
 }
 

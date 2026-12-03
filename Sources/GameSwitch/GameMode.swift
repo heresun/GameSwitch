@@ -22,6 +22,15 @@ enum GameMode {
         if Config.isOn(Config.blockNotify) {
             Focus.apply()
         }
+        if Config.isOn(Config.highPower) {
+            Power.apply()
+        }
+        if Config.isOn(Config.forceGameMode) {
+            SystemGameMode.apply()
+        }
+        if Config.isOn(Config.recordStats) {
+            StatsRecorder.start()
+        }
         // 放最后：会重启程序坞
         if Config.isOn(Config.blockCorners) {
             HotCorners.apply()
@@ -36,6 +45,9 @@ enum GameMode {
         InputLock.restore()
         Focus.restore()
         HotCorners.restore()
+        Power.restore()
+        SystemGameMode.restore()
+        StatsRecorder.stop()
         UserDefaults.standard.set(false, forKey: activeKey)
     }
 }

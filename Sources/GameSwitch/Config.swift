@@ -8,6 +8,9 @@ enum Config {
     static let lockInput = "lockInput"
     static let blockNotify = "blockNotify"
     static let freeApps = "freeApps"
+    static let highPower = "highPower"
+    static let recordStats = "recordStats"
+    static let forceGameMode = "forceGameMode"
 
     /// 让路方式
     static let methodSuspend = "suspend"
@@ -19,6 +22,9 @@ enum Config {
             lockInput: true,
             blockNotify: true,
             freeApps: true,
+            highPower: false,
+            recordStats: true,
+            forceGameMode: true,
         ])
     }
 
@@ -36,6 +42,12 @@ enum Config {
     static var gameApps: [String: String] {
         get { d.dictionary(forKey: "gameApps") as? [String: String] ?? [:] }
         set { d.set(newValue, forKey: "gameApps") }
+    }
+
+    /// 按进程名识别游戏的关键词（Wine 跑的游戏没有独立 App 身份，只能这样认）
+    static var gameProcessKeywords: [String] {
+        get { d.stringArray(forKey: "gameProcessKeywords") ?? [] }
+        set { d.set(newValue, forKey: "gameProcessKeywords") }
     }
 
     /// 用户手动添加的、不在常规应用目录里的 App 路径

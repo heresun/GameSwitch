@@ -3,6 +3,7 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let settings = SettingsWindow()
+    private var keywordGameRunning = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Config.registerDefaults()
@@ -23,9 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         center.addObserver(self, selector: #selector(appLaunched(_:)), name: NSWorkspace.didLaunchApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(appTerminated(_:)), name: NSWorkspace.didTerminateApplicationNotification, object: nil)
 
-        if isGameRunning() {
+        if GameDetector.isRunning() {
             GameMode.enter()
             refreshIcon()
+        }
+        // 按进程名识别的游戏没有启动、退出通知，只能定时看一眼
+        Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.checkKeywordGames()
         }
         // 方便调试：带 --settings [标签页序号] 启动时直接打开设置页
         if let index = CommandLine.arguments.firstIndex(of: "--settings") {
@@ -47,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func appTerminated(_ notification: Notification) {
-        if isGame(notification), !isGameRunning() {
+        if isGame(notification), !GameDetector.isRunning() {
             GameMode.exit()
             refreshIcon()
         }
@@ -61,10 +66,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return Config.gameApps[id] != nil
     }
 
-    private func isGameRunning() -> Bool {
-        let games = Config.gameApps
-        return NSWorkspace.shared.runningApplications.contains { app in
-            !app.isTerminated && app.bundleIdentifier.map { games[$0] != nil } == true
+    /// 关键词匹配到的游戏进程出现时进入游戏模式，全部消失时退出
+    private func checkKeywordGames() {
+        guard !Config.gameProcessKeywords.isEmpty || keywordGameRunning else {
+            return
+        }
+        DispatchQueue.global().async {
+            let running = !GameDetector.keywordPids().isEmpty
+            DispatchQueue.main.async {
+                let wasRunning = self.keywordGameRunning
+                self.keywordGameRunning = running
+                if running, !wasRunning {
+                    GameMode.enter()
+                    self.refreshIcon()
+                } else if !running, wasRunning, !GameDetector.isRunning() {
+                    GameMode.exit()
+                    self.refreshIcon()
+                }
+            }
         }
     }
 
